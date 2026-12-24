@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chittoor Tree Inspection</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 16px; background: #f4f6f4; color: #1b241c; }
+    .card { max-width: 440px; margin: 0 auto 16px; background: #fff; padding: 16px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    h1, h2 { margin: 0 0 10px; font-size: 1.15rem; }
+    label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: 0.9rem; }
+    select, textarea, input[type="text"], input[type="file"], button { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #c5cec6; font-size: 0.95rem; }
+    button { margin-top: 14px; background: #245c36; color: #fff; border: none; font-weight: 600; cursor: pointer; }
+    .banner { padding: 10px; border-radius: 8px; background: #eaf3ec; font-size: 0.9rem; margin-bottom: 10px; }
+    .msg { display: none; margin-top: 12px; padding: 10px; border-radius: 8px; font-size: 0.9rem; }
+    .ok { display: block; background: #e1f5e6; color: #185729; }
+    .err { display: block; background: #fde8e8; color: #8a1c1c; }
+    .entry { border-top: 1px solid #e3e8e4; padding-top: 10px; margin-top: 10px; font-size: 0.85rem; }
+    .entry img { width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Chittoor Tree Inspection</h1>
+    <div id="activeTree" class="banner">Inspecting: tree_species_1</div>
+
+    <form id="inspectionForm">
+      <label for="tree">Select tree ID</label>
+      <select id="tree">
+        <option value="tree_species_1">tree_species_1</option>
+        <option value="tree_species_2">tree_species_2</option>
+        <option value="tree_species_3">tree_species_3</option>
+      </select>
+
+      <label for="status">How does it look?</label>
+      <select id="status">
+        <option value="">-- Pick one --</option>
+        <option value="Looks alive">Looks alive</option>
+        <option value="Dry / inspect again">Dry / inspect again</option>
+        <option value="Looks dead">Looks dead</option>
+      </select>
+
+      <label for="note">Inspection note</label>
+      <textarea id="note" rows="3" placeholder="e.g., Fresh green leaves visible on top branches"></textarea>
+
+      <label for="photo">Add an inspection photo (no people in frame)</label>
+      <input id="photo" type="file" accept="image/*" />
+
+      <button type="submit">Save inspection</button>
+      <div id="feedback" class="msg"></div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Look up tree record</h2>
+    <label for="lookupId">Enter tree ID</label>
+    <input id="lookupId" type="text" placeholder="e.g., tree_species_1" />
+    <button type="button" id="lookupBtn">Search record</button>
+    <div id="lookupMsg" class="msg"></div>
+    <div id="lookupResult"></div>
+  </div>
+
+  <script>
+    const KEY = "chittoor_tree_inspections_v2";
+    const KNOWN_TREES = ["tree_species_1", "tree_species_2", "tree_species_3"];
+    const treeEl = document.getElementById("tree");
+    const activeEl = document.getElementById("activeTree");
+    const statusEl = document.getElementById("status");
+    const noteEl = document.getElementById("note");
+    const photoEl = document.getElementById("photo");
+    const feedbackEl = document.getElementById("feedback");
+    const lookupInput = document.getElementById("lookupId");
+    const lookupMsg = document.getElementById("lookupMsg");
+    const lookupResult = document.getElementById("lookupResult");
+
+    treeEl.addEventListener("change", () => {
+      activeEl.textContent = "Inspecting: " + treeEl.value;
+    });
+
+    function showMsg(el, text, ok) {
+      el.textContent = text;
+      el.className = "msg " + (ok ? "ok" : "err");
+    }
+
+    function compressImage(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Couldn't read that photo."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("That file isn't a valid image."));
+          img.onload = () => {
+            const canvas = document.createElement("canvas");
+            const scale = Math.min(1, 600 / img.width);
+            canvas.width = img.width * scale;
+            canvas.height = img.height * scale;
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.65));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderRecords(treeId) {
+      const items = JSON.parse(localStorage.getItem(KEY) || "[]").filter(i => i.tree === treeId);
+      if (!items.length) {
+        lookupResult.innerHTML = "";
+        showMsg(lookupMsg, "No inspections saved yet for " + treeId + ".", false);
+        return;
+      }
+      showMsg(lookupMsg, "Showing " + items.length + " saved inspection(s) for " + treeId + ":", true);
+      lookupResult.innerHTML = items.map((item) => `
+        <div class="entry">
+          <strong>${item.tree}</strong><br />
+          Status: ${item.status} | Time: ${item.timestamp}<br />
+          Note: ${item.note}
+          <img src="${item.photo}" alt="Inspection photo" />
+        </div>
+      `).join("");
+    }
+
+    document.getElementById("inspectionForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const status = statusEl.value.trim();
+      const note = noteEl.value.trim();
+      const file = photoEl.files[0];
+
+      if (!status || !note || !file) {
+        showMsg(feedbackEl, "Please pick a status, write an inspection note, and add a photo first.", false);
+        return;
+      }
+
+      try {
+        const photo = await compressImage(file);
+        const timestamp = new Date().toLocaleString("en-IN");
+        const items = JSON.parse(localStorage.getItem(KEY) || "[]");
+        items.unshift({ tree: treeEl.value, status, note, photo, timestamp });
+        localStorage.setItem(KEY, JSON.stringify(items));
+        statusEl.value = "";
+        noteEl.value = "";
+        photoEl.value = "";
+        showMsg(feedbackEl, "Saved inspection for " + treeEl.value + " at " + timestamp + ".", true);
+        renderRecords(treeEl.value);
+      } catch (err) {
+        showMsg(feedbackEl, "Couldn't save inspection: " + err.message, false);
+      }
+    });
+
+    document.getElementById("lookupBtn").addEventListener("click", () => {
+      const query = lookupInput.value.trim();
+      if (!query) {
+        lookupResult.innerHTML = "";
+        showMsg(lookupMsg, "Please enter a tree ID to search.", false);
+        return;
+      }
+      if (!KNOWN_TREES.includes(query)) {
+        lookupResult.innerHTML = "";
+        showMsg(lookupMsg, "Unknown tree ID: '" + query + "' was not found in Chittoor records.", false);
+        return;
+      }
+      renderRecords(query);
+    });
+  </script>
+</body>
+</html>
